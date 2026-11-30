@@ -27,6 +27,7 @@ import email
 import email.policy
 import email.utils
 import getpass
+import hashlib
 import html
 import imaplib
 import io
@@ -44,7 +45,7 @@ import urllib.request
 from email.message import EmailMessage
 from pathlib import Path
 
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 DAY = 86400
 REGISTRY_URL = 'https://cppa.ca.gov/data_broker_registry/registry.csv'
 
@@ -973,13 +974,16 @@ def inbox(state, password=None, connect=imaplib.IMAP4_SSL):
                     if raw is None:  # a server may slip another message's flag change in first, or send no body: try again next time
                         continue
                     message = email.message_from_bytes(raw, policy=email.policy.default)
-                    sender, ident, part, broker = clean_email(message['From']), str(message['Message-ID']), message.get_body(('plain', 'html')), state['brokers'][request['broker']]
+                    addresses = getattr(message['From'], 'addresses', ())
+                    sender = addresses[0].addr_spec.lower() if len(addresses) == 1 else ''
+                    ident = str(message.get('Message-ID', '')).strip() or 'sha256:' + hashlib.sha256(raw).hexdigest()
+                    part, broker = message.get_body(('plain', 'html')), state['brokers'][request['broker']]
                     if ident in seen or sender in {address.lower() for address in own_emails(profile)}:
                         continue
                     seen.add(ident)
                     body = part.get_content() if part else ''
                     text = str(message['Subject']) + '\n' + (html.unescape(re.sub(r'<[^>]+>', ' ', body)) if part and part.get_content_subtype() == 'html' else body)
-                    out.append(read_reply(state, ref, text) if sender.split('@')[-1] == broker['email'].split('@')[-1] or classify(text) == 'bounced' else
+                    out.append(read_reply(state, ref, text) if '@' in sender and sender.rsplit('@', 1)[1] == broker['email'].lower().split('@')[-1] else
                                {'ref': ref, 'broker': broker['name'], 'kind': 'stranger', 'answer': None, 'meaning': 'A reply came from ' + sender + ', which is not the broker\'s own address, so I changed nothing. Read it yourself; if it is theirs, paste it with "reply".'})
     except imaplib.IMAP4.error as problem:
         raise Oops('Your mailbox said no (' + str(problem)[:120] + '). It wants an app password, and mail-app access (IMAP) switched on in your email settings.')
