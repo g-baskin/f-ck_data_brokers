@@ -293,7 +293,9 @@ class Case(unittest.TestCase):
 
         def mail(sender, subject, body, ident, markup=False):
             message = EmailMessage()
-            message['From'], message['Subject'], message['Message-ID'] = sender, subject, ident
+            message['From'], message['Subject'] = sender, subject
+            if ident is not None:
+                message['Message-ID'] = ident
             message.set_content(body, subtype='html' if markup else 'plain')
             return bytes(message)
 
@@ -347,6 +349,15 @@ class Case(unittest.TestCase):
         self.assertEqual({call[2] for call in calls if call[0] == 'search'}, {'"' + ref + '"'}, 'a letter that was never sent is not searched for')
         self.assertTrue(all(call[2] for call in calls if call[0] == 'connect'))
         self.assertNotIn(draft['ref'], str(calls))
+        # The same sender and subject can carry distinct notices even without a Message-ID.
+        sender = '"privacy@' + domain + '" <mailer-daemon@off-domain.example>'
+        for number, body in [(b'5', 'Address not found.'), (b'6', 'Mailbox unavailable.')]:
+            box[number] = mail(sender, request['subject'], body, None)
+        before = dict(request)
+        notices = fdb.inbox(self.state, 'app-password-for-test', Mailbox)
+        self.assertEqual([item['kind'] for item in notices], ['stranger', 'stranger'])
+        self.assertTrue(all('mailer-daemon@off-domain.example' in item['meaning'] for item in notices))
+        self.assertEqual(request, before)
         # A second look reads nothing twice.
         self.assertEqual(fdb.inbox(self.state, 'app-password-for-test', Mailbox), [])
         self.assertNotIn('app-password-for-test', json.dumps(self.state))
